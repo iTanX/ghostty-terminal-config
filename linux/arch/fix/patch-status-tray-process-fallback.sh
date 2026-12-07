@@ -334,8 +334,8 @@ write_file_atomic "$path_unit" 644 <<UNIT
 Description=监控 Status Tray 扩展更新并自动应用补丁
 
 [Path]
+# 仅监控父目录，避免 MakeDirectory 在无更新时预先创建空的扩展子目录干扰 GNOME Shell 更新逻辑。
 PathChanged=$updates_root
-PathChanged=$updates_root/$EXT_UUID
 MakeDirectory=yes
 
 [Install]
@@ -343,7 +343,8 @@ WantedBy=default.target
 UNIT
 
 systemctl --user daemon-reload
-systemctl --user enable --now status-tray-patch.path
+systemctl --user enable status-tray-patch.path
+systemctl --user restart status-tray-patch.path
 printf '已启用用户路径监控：status-tray-patch.path\n'
 
 # 5. 立即对当前已安装的扩展（及已下载的更新包）应用补丁。
