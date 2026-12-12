@@ -1,5 +1,7 @@
 # 供应用安装脚本复用：从 GitHub Releases 下载并通过 Gear Lever 集成 AppImage。
 
+source "$(dirname -- "${BASH_SOURCE[0]}")/gear-lever.sh"
+
 find_integrated_appimage() {
     /usr/bin/python3 -I - "$1" "$2" <<'PY'
 from configparser import ConfigParser, Error
@@ -74,10 +76,9 @@ appimage_matches_sha256() {
 install_github_appimage() (
     local name="$1" repo="$2" pattern="$3"
     shift 3
-    local gear_id='it.mijorus.gearlever' appimages_dir="${HOME}/.local/opt/AppImages"
     local cache_dir="${XDG_CACHE_HOME:-${HOME}/.cache}/gear-lever-install/${repo##*/}"
-    local pkg installed integrated scope asset url digest temp_dir archive
-    local -a dependencies=() gear_lever gear_settings
+    local appimages_dir pkg installed integrated asset url digest temp_dir archive
+    local -a dependencies=() gear_lever
 
     # 1. 检查运行环境并安装缺少的依赖。
     if [[ "$EUID" -eq 0 || "$(uname -s)" != Linux ]]; then
@@ -91,36 +92,16 @@ install_github_appimage() (
         sudo pacman -S --needed --noconfirm "${dependencies[@]}"
     fi
 
-    # 2. 查询最新稳定版并识别已有入口，防止同一应用被重复导入。
+    # 2. 锁定当前应用的安装过程，并准备 Gear Lever。
     mkdir -p -- "$cache_dir"
     exec 9> "$cache_dir/install.lock"
     flock 9
+    prepare_gear_lever gear_lever appimages_dir
+
+    # 3. 查询最新稳定版并识别已有入口，防止同一应用被重复导入。
     installed="$(find_integrated_appimage "$appimages_dir" "$name")"
     asset="$(github_appimage_asset "$repo" "$pattern")"
     IFS=$'\t' read -r url digest <<< "$asset"
-
-    # 3. 复用 Gear Lever，或从已配置的 Flathub 安装。
-    if command -v gearlever >/dev/null 2>&1; then
-        gear_lever=(gearlever)
-        gear_settings=(gsettings)
-    elif command -v flatpak >/dev/null 2>&1; then
-        if ! flatpak info "$gear_id" >/dev/null 2>&1; then
-            if flatpak remotes --user --columns=name | grep -Fx flathub >/dev/null; then
-                scope=--user
-            elif flatpak remotes --system --columns=name | grep -Fx flathub >/dev/null; then
-                scope=--system
-            else
-                printf '未配置 Flathub，请先添加 Flathub 软件源。\n' >&2
-                return 1
-            fi
-            flatpak install "$scope" --assumeyes flathub "$gear_id"
-        fi
-        gear_lever=(flatpak run "$gear_id")
-        gear_settings=(flatpak run --command=gsettings "$gear_id")
-    else
-        printf '缺少 Gear Lever 和 Flatpak，请先完成系统的 Flatpak 设置。\n' >&2
-        return 1
-    fi
 
     # 4. 校验并集成新文件；更新时应答替换提示，沿用原有菜单入口。
     if [[ -n "$installed" ]] && appimage_matches_sha256 "$installed" "$digest"; then
@@ -137,8 +118,6 @@ install_github_appimage() (
             return 1
         fi
 
-        mkdir -p -- "$appimages_dir"
-        "${gear_settings[@]}" set "$gear_id" appimages-default-folder "$appimages_dir"
         if [[ -n "$installed" ]]; then
             "${gear_lever[@]}" --integrate "$archive" --replace <<< $'y\nr'
         else
