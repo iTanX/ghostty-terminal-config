@@ -42,7 +42,12 @@ except HTTPError as error:
                 assets.append(dict(name=href.rsplit("/", 1)[1], browser_download_url=url,
                                    digest=digest[1] if digest else ""))
 
-matches = [asset for asset in assets if fnmatchcase(asset["name"], pattern)]
+# 支持以 re: 前缀传入正则表达式，用于在同一发布页排除 beta 等同名变体。
+if pattern.startswith("re:"):
+    regex = re.compile(pattern[3:])
+    matches = [asset for asset in assets if regex.fullmatch(asset["name"])]
+else:
+    matches = [asset for asset in assets if fnmatchcase(asset["name"], pattern)]
 if len(matches) != 1:
     sys.exit(f"最新稳定版中未找到唯一匹配的 AppImage：{pattern}")
 asset = matches[0]

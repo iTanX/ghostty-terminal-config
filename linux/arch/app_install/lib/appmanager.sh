@@ -227,6 +227,7 @@ from stat import S_IMODE
 from tempfile import NamedTemporaryFile
 import json
 import os
+import re
 import sys
 
 data_dir, desktop_id, update_url, release_tag = sys.argv[1:]
@@ -310,7 +311,9 @@ if release_tag:
         record["last_release_tag"] = release_tag
         registry_changed = True
     if not (record.get("version") or "").strip():
-        record["version"] = release_tag.lstrip("vV") or release_tag
+        # 从常见发布标签（如 v0.6.80、notepad-v3.9.3）提取版本号，无法匹配时保留原标签。
+        version_match = re.search(r"(\d+(?:\.\d+)+)", release_tag)
+        record["version"] = version_match.group(1) if version_match else release_tag
         registry_changed = True
     if registry_changed:
         write_json_atomic(registry_path, registry_data)
