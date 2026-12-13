@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# 通过 Gear Lever 安装 Snipaste，并设置 GNOME 的 Ctrl + F1 截图快捷键。
+# 通过 AppManager 安装 Snipaste，并设置 GNOME 的 Ctrl + F1 截图快捷键。
 set -euo pipefail
 
-source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/gear-lever.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/appmanager.sh"
 
 install_snipaste() {
-    local download_dir="${HOME}/Downloads" configured_dir archive
+    local manager="$1" download_dir="${HOME}/Downloads" configured_dir archive
+    local digest='e8046ff2045b668ba5fac6d773d83731313a4f00ba171147c6fa1a1385240334'
 
     # 3.1 在用户下载目录复用或下载官方 AppImage。
     if command -v xdg-user-dir >/dev/null 2>&1; then
@@ -21,54 +22,16 @@ install_snipaste() {
         return 1
     fi
     if [[ -f "$archive" ]]; then
-        printf '复用下载目录中的 Snipaste AppImage：%s\n' "$archive"
+        if ! appimage_matches_sha256 "$archive" "$digest"; then
+            printf '下载目录中的 Snipaste AppImage 校验失败：%s\n' "$archive" >&2
+            return 1
+        fi
     else
-        printf '正在下载 Snipaste 2.11.3……\n'
-        curl --fail --location --retry 3 --remove-on-error --proto '=https' --proto-redir '=https' \
-            --output "$archive" "https://download.snipaste.com/archives/${archive##*/}"
+        download_verified_appimage "https://download.snipaste.com/archives/${archive##*/}" "$archive" "$digest"
     fi
 
-    # 3.2 以替换模式导入，保留应用原始名称，并确认下载文件已移走。
-    "$@" --integrate "$archive" --replace --yes
-    if [[ -e "$archive" || -L "$archive" ]]; then
-        printf 'Gear Lever 未移走下载目录中的 Snipaste AppImage：%s\n' "$archive" >&2
-        return 1
-    fi
-}
-
-find_shortcut_command() {
-    /usr/bin/python3 -I - "$1" <<'PY'
-from configparser import ConfigParser, Error
-from pathlib import Path
-import os
-import shlex
-import sys
-
-# 查找已集成且位于指定目录的 Snipaste。
-appimages_dir = Path(sys.argv[1]).resolve()
-applications = Path.home() / '.local' / 'share' / 'applications'
-launchers = set()
-for desktop_file in applications.glob('*.desktop'):
-    parser = ConfigParser(interpolation=None)
-    try:
-        parser.read(desktop_file, encoding='utf-8')
-    except (Error, UnicodeError):
-        continue
-    if not parser.has_section('Desktop Entry'):
-        continue
-    entry = parser['Desktop Entry']
-    if entry.get('X-AppImage-Name', '').casefold() != 'snipaste':
-        continue
-    launcher = Path(entry.get('TryExec', ''))
-    if (launcher.is_absolute() and launcher.parent.resolve() == appimages_dir
-            and launcher.is_file() and os.access(launcher, os.X_OK)):
-        launchers.add(launcher)
-
-if len(launchers) > 1:
-    sys.exit('目标目录中已有多个 Snipaste AppImage，请在 Gear Lever 中保留要绑定的版本后重试。')
-if launchers:
-    print(shlex.join([str(launchers.pop()), 'snip']))
-PY
+    # 3.2 由 AppManager 移入默认安装目录并登记菜单入口。
+    appmanager_install_image "$manager" "$archive" Snipaste.desktop '' "$digest"
 }
 
 configure_shortcut() {
@@ -157,46 +120,33 @@ PY
 }
 
 main() {
-    local appimages_dir shortcut_command
-    local -a gear_lever
+    local manager installed shortcut_command
 
-    # 1. 检查运行环境并安装依赖。
-    if [[ "${EUID}" -eq 0 ]]; then
-        printf '请以普通用户运行，不要使用 sudo。\n' >&2
-        return 1
-    fi
-    if [[ "$(uname -sm)" != 'Linux x86_64' ]]; then
+    # 1. 检查 Snipaste 官方 AppImage 支持的架构。
+    if [[ "$(uname -m)" != x86_64 ]]; then
         printf 'Snipaste 的当前软件包要求 Linux x86_64。\n' >&2
         return 1
     fi
-    if [[ ! -x /usr/bin/python3 ]]; then
-        printf '缺少 /usr/bin/python3，请安装 Python 后重新运行。\n' >&2
+
+    # 2. 准备 AppManager 并应用通用便携设置。
+    prepare_appmanager manager
+
+    # 3. 复用 AppManager 已登记的 Snipaste，或下载安装。
+    installed="$(appmanager_installed_path Snipaste.desktop)"
+    if [[ -z "$installed" ]]; then
+        install_snipaste "$manager"
+        installed="$(appmanager_installed_path Snipaste.desktop)"
+    fi
+    if [[ -d "$installed" ]]; then
+        installed="$installed/AppRun"
+    fi
+    if [[ ! -f "$installed" || ! -x "$installed" ]]; then
+        printf '未找到 AppManager 登记的 Snipaste 启动程序。\n' >&2
         return 1
     fi
 
-    # 1.1 缺少 FUSE 2 时安装 AppImage 运行依赖。
-    if ! pacman -Q fuse2 >/dev/null 2>&1; then
-        sudo pacman -S --needed --noconfirm fuse2
-    fi
-
-    # 2. 准备 Gear Lever 并应用通用集成设置。
-    prepare_gear_lever gear_lever appimages_dir
-
-    # 3. 复用目标目录中的 Snipaste，或下载并导入后验证菜单入口。
-    shortcut_command="$(find_shortcut_command "$appimages_dir")"
-    if [[ -n "$shortcut_command" ]]; then
-        printf '复用 Gear Lever 已安装的 Snipaste。\n'
-    else
-        install_snipaste "${gear_lever[@]}"
-        shortcut_command="$(find_shortcut_command "$appimages_dir")"
-        if [[ -z "$shortcut_command" ]]; then
-            printf '未找到指向目标目录的 Snipaste 菜单入口：%s\n' "$appimages_dir" >&2
-            return 1
-        fi
-        printf 'Snipaste 已通过 Gear Lever 移入：%s\n' "$appimages_dir"
-    fi
-
     # 4. 配置截图快捷键。
+    shortcut_command="$(/usr/bin/python3 -I -c 'import shlex, sys; print(shlex.join([sys.argv[1], "snip"]))' "$installed")"
     if ! configure_shortcut 'Snipaste 截图' "$shortcut_command" '<Control>F1'; then
         # 4.5 打印手动配置步骤。
         printf '\n在系统设置 → 键盘 → 自定义快捷键中编辑或添加：\n'

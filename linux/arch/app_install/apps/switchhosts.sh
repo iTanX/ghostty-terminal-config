@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 通过 Gear Lever 安装 SwitchHosts 官方 AppImage 并配置更新源。
+# 通过 AppManager 安装或更新 SwitchHosts 官方 AppImage。
 set -euo pipefail
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/github-appimage.sh"
@@ -13,7 +13,7 @@ main() {
         aarch64) arch=aarch64 ;;
         *) printf 'SwitchHosts 未提供当前架构的 AppImage。\n' >&2; return 1 ;;
     esac
-    install_github_appimage SwitchHosts oldj/SwitchHosts "SwitchHosts-*-linux-${arch}.AppImage" polkit
+    install_github_appimage SwitchHosts.desktop oldj/SwitchHosts "SwitchHosts-*-linux-${arch}.AppImage" polkit
 }
 
 main "$@"

@@ -1,0 +1,218 @@
+# 供 AppImage 安装脚本复用：准备 AppManager 并设置便携安装默认项。
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/github-release.sh"
+
+APPMANAGER_APPS_DIR="${HOME}/.appimages"
+APPMANAGER_CACHE_DIR="${XDG_CACHE_HOME:-${HOME}/.cache}/appmanager-install"
+
+appmanager_installed_path() {
+    /usr/bin/python3 -I - "${XDG_DATA_HOME:-${HOME}/.local/share}" "$1" "${2:-}" <<'PY'
+from pathlib import Path
+import json
+import os
+import sys
+
+# 用官方菜单入口名定位 AppManager 已登记的安装。
+data_dir, desktop_id, digest = sys.argv[1:]
+registry = Path(data_dir) / "app-manager" / "installations.json"
+if not registry.exists():
+    sys.exit(0)
+records = json.loads(registry.read_text(encoding="utf-8")).get("installations", [])
+matches = [record for record in records
+           if Path(record.get("desktop_file", "")).name == desktop_id]
+if len(matches) > 1:
+    sys.exit(f"找到多个 AppManager 安装记录：{desktop_id}")
+if matches:
+    record = matches[0]
+    path = Path(record.get("installed_path", ""))
+    if path.is_absolute() and path.exists() and (not digest or record.get("source_checksum") == digest):
+        print(path)
+PY
+}
+
+# 更新 AppManager AppImage 使用的 GLib keyfile 设置，保留其他分组、键和注释。
+configure_appmanager_settings() {
+    local keyfile="${XDG_CONFIG_HOME:-${HOME}/.config}/glib-2.0/settings/keyfile"
+
+    /usr/bin/python3 -I - "$keyfile" "$APPMANAGER_APPS_DIR" <<'PY'
+from pathlib import Path
+from stat import S_IMODE
+from tempfile import NamedTemporaryFile
+import json
+import os
+import re
+import sys
+
+path = Path(sys.argv[1])
+apps_dir = sys.argv[2]
+section = "com/github/AppManager"
+# 按 GLib GVariant 字符串格式编码目录路径。
+if any(ch in apps_dir for ch in ("'", "\\")) or any(ord(ch) < 32 for ch in apps_dir):
+    dir_value = json.dumps(apps_dir, ensure_ascii=False)
+else:
+    dir_value = f"'{apps_dir}'"
+updates = {
+    "applications-dir": dir_value,
+    "portable-home-default": "true",
+    "portable-config-default": "true",
+}
+
+try:
+    with path.open(encoding="utf-8", newline="") as handle:
+        original = handle.read()
+        mode = S_IMODE(os.fstat(handle.fileno()).st_mode)
+except FileNotFoundError:
+    original = ""
+    mode = 0o600
+
+eol = "\r\n" if "\r\n" in original else "\n"
+lines = original.splitlines(keepends=True)
+out = []
+in_target = False
+found_section = False
+seen = set()
+
+def flush_missing():
+    # 将尚未写入的默认项插在目标段末尾空行之前，避免破坏段间分隔。
+    trailing_blanks = []
+    while out and out[-1].strip() == "":
+        trailing_blanks.append(out.pop())
+    if out and not out[-1].endswith(("\r", "\n")):
+        out[-1] += eol
+    for key, value in updates.items():
+        if key not in seen:
+            out.append(f"{key}={value}{eol}")
+            seen.add(key)
+    out.extend(reversed(trailing_blanks))
+
+for line in lines:
+    header = re.match(r"^\s*\[([^\]]+)\]\s*$", line)
+    if header:
+        if in_target:
+            flush_missing()
+            in_target = False
+        if header.group(1) == section:
+            in_target = True
+            found_section = True
+        out.append(line)
+        continue
+    if in_target and not line.lstrip().startswith("#"):
+        match = re.match(r"^([A-Za-z0-9_-]+)[ \t]*=", line)
+        if match and match.group(1) in updates:
+            key = match.group(1)
+            if key not in seen:
+                out.append(f"{key}={updates[key]}{eol}")
+                seen.add(key)
+            continue
+    out.append(line)
+
+if in_target:
+    flush_missing()
+elif not found_section:
+    if out:
+        if not out[-1].endswith(("\r", "\n")):
+            out[-1] += eol
+        if out[-1].strip() != "":
+            out.append(eol)
+    out.append(f"[{section}]{eol}")
+    for key, value in updates.items():
+        out.append(f"{key}={value}{eol}")
+
+updated = "".join(out)
+if updated != original:
+    target = path.resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=target.parent, delete=False) as handle:
+        temp_path = Path(handle.name)
+        try:
+            handle.write(updated)
+            handle.flush()
+            os.fchmod(handle.fileno(), mode)
+            temp_path.replace(target)
+        finally:
+            temp_path.unlink(missing_ok=True)
+PY
+}
+
+install_appmanager() (
+    local arch asset url digest temp_dir archive installed="$1"
+
+    # 复用已登记的安装包来迁移 AppManager，自身首次安装时下载官方包。
+    temp_dir="$(mktemp -d -- "$APPMANAGER_CACHE_DIR/bootstrap.XXXXXXXX")"
+    trap 'rm -rf -- "$temp_dir"' EXIT
+    if [[ -n "$installed" ]]; then
+        archive="$temp_dir/AppManager.AppImage"
+        cp -- "$installed" "$archive"
+    else
+        arch="$(uname -m)"
+        asset="$(github_appimage_asset kem-a/AppManager "AppManager-*-anylinux-${arch}.AppImage")"
+        IFS=$'\t' read -r url digest <<< "$asset"
+        archive="$temp_dir/${url##*/}"
+        download_verified_appimage "$url" "$archive" "$digest"
+    fi
+    chmod u+x -- "$archive"
+    # AppManager 官方 AppImage 能直接用自身的安装命令登记到应用菜单。
+    "$archive" install "$archive"
+)
+
+# 将已安装的 AppManager 路径写入调用方的变量。
+# shellcheck disable=SC2034
+prepare_appmanager() {
+    local -n command_path="$1"
+    shift
+    local pkg archive_path appmanager_lock_fd
+    local -a dependencies=()
+
+    # 1. 检查运行环境，并安装缺少的系统依赖。
+    if [[ "$EUID" -eq 0 || "$(uname -s)" != Linux ]]; then
+        printf '请在 Arch Linux 上以普通用户运行。\n' >&2
+        return 1
+    fi
+    for pkg in curl python fuse2 squashfs-tools desktop-file-utils "$@"; do
+        pacman -Q "$pkg" >/dev/null 2>&1 || dependencies+=("$pkg")
+    done
+    if (("${#dependencies[@]}")); then
+        sudo pacman -S --needed --noconfirm "${dependencies[@]}"
+    fi
+
+    # 2. 串行写入 GLib keyfile 设置和安装记录，匹配 AppManager 官方 AppImage 的配置后端。
+    mkdir -p -- "$APPMANAGER_CACHE_DIR" "$APPMANAGER_APPS_DIR"
+    exec {appmanager_lock_fd}> "$APPMANAGER_CACHE_DIR/install.lock"
+    flock "$appmanager_lock_fd"
+    configure_appmanager_settings
+
+    # 3. 复用默认目录中的 AppManager，或由官方 AppImage 安装。
+    archive_path="$(appmanager_installed_path com.github.AppManager.desktop)"
+    if [[ "$archive_path" != "$APPMANAGER_APPS_DIR/"* || ! -f "$archive_path" || ! -x "$archive_path" ]]; then
+        if [[ -n "$archive_path" && ! -f "$archive_path" ]]; then
+            printf '当前 AppManager 为解包安装，请先在 AppManager 中迁移安装目录。\n' >&2
+            return 1
+        fi
+        install_appmanager "$archive_path"
+        archive_path="$(appmanager_installed_path com.github.AppManager.desktop)"
+        if [[ "$archive_path" != "$APPMANAGER_APPS_DIR/"* || ! -f "$archive_path" || ! -x "$archive_path" ]]; then
+            printf '未找到安装在 %s 的 AppManager。\n' "$APPMANAGER_APPS_DIR" >&2
+            return 1
+        fi
+    fi
+    command_path="$archive_path"
+}
+
+appmanager_install_image() {
+    local manager="$1" archive="$2" desktop_id="$3" previous="$4" digest="$5" installed
+
+    # 先在 AppManager 中迁移旧目录的便携数据，避免更新后应用找不到原来的数据。
+    if [[ -n "$previous" && "$previous" != "$APPMANAGER_APPS_DIR/"* ]] &&
+        [[ -e "$previous.home" || -L "$previous.home" || -e "$previous.config" || -L "$previous.config" ]]; then
+        printf '请先通过 AppManager 迁移 %s 的便携数据，再运行安装脚本。\n' "$desktop_id" >&2
+        return 1
+    fi
+
+    "$manager" install "$archive"
+    installed="$(appmanager_installed_path "$desktop_id" "$digest")"
+    if [[ "$installed" != "$APPMANAGER_APPS_DIR/"* ]] ||
+        { [[ -f "$installed" ]] && ! appimage_matches_sha256 "$installed" "$digest"; }; then
+        printf 'AppManager 安装后的 %s 验证失败。\n' "$desktop_id" >&2
+        return 1
+    fi
+}
