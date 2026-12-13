@@ -4,35 +4,24 @@ set -euo pipefail
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/appmanager.sh"
 
-install_snipaste() {
-    local manager="$1" download_dir="${HOME}/Downloads" configured_dir archive
-    local digest='e8046ff2045b668ba5fac6d773d83731313a4f00ba171147c6fa1a1385240334'
+SNIPASTE_URL='https://dl.snipaste.com/linux'
 
-    # 3.1 在用户下载目录复用或下载官方 AppImage。
-    if command -v xdg-user-dir >/dev/null 2>&1; then
-        configured_dir="$(xdg-user-dir DOWNLOAD)"
-        if [[ "$configured_dir" == /* && "$configured_dir" != "$HOME" ]]; then
-            download_dir="$configured_dir"
-        fi
-    fi
-    mkdir -p -- "$download_dir"
-    archive="${download_dir}/Snipaste-2.11.3-x86_64.AppImage"
-    if [[ -L "$archive" || ( -e "$archive" && ! -f "$archive" ) ]]; then
-        printf '下载路径已被其他类型的文件占用：%s\n' "$archive" >&2
-        return 1
-    fi
-    if [[ -f "$archive" ]]; then
-        if ! appimage_matches_sha256 "$archive" "$digest"; then
-            printf '下载目录中的 Snipaste AppImage 校验失败：%s\n' "$archive" >&2
-            return 1
-        fi
-    else
-        download_verified_appimage "https://download.snipaste.com/archives/${archive##*/}" "$archive" "$digest"
-    fi
+install_snipaste() (
+    local manager="$1" previous="$2" temp_dir archive digest
+
+    # 3.1 在缓存临时目录直接下载官方最新稳定版 AppImage。
+    temp_dir="$(mktemp -d -- "$APPMANAGER_CACHE_DIR/download.XXXXXXXX")"
+    trap 'rm -rf -- "$temp_dir"' EXIT
+    archive="$temp_dir/Snipaste.AppImage"
+    printf '正在下载 Snipaste 最新稳定版……\n'
+    curl --fail --location --retry 3 --connect-timeout 15 --remove-on-error \
+        --proto '=https' --proto-redir '=https' --output "$archive" "$SNIPASTE_URL"
+    digest="$(sha256sum < "$archive")"
+    digest="${digest%% *}"
 
     # 3.2 由 AppManager 移入默认安装目录并登记菜单入口。
-    appmanager_install_image "$manager" "$archive" Snipaste.desktop '' "$digest"
-}
+    appmanager_install_image "$manager" "$archive" Snipaste.desktop "$previous" "$digest"
+)
 
 configure_shortcut() {
     local name="$1" command_line="$2" binding="$3"
@@ -131,10 +120,10 @@ main() {
     # 2. 准备 AppManager 并应用通用便携设置。
     prepare_appmanager manager
 
-    # 3. 复用 AppManager 已登记的 Snipaste，或下载安装，并写入官方最新版更新直链。
+    # 3. 复用 AppManager 已登记的 Snipaste，或从官方最新版直链下载安装。
     installed="$(appmanager_installed_path Snipaste.desktop)"
     if [[ -z "$installed" ]]; then
-        install_snipaste "$manager"
+        install_snipaste "$manager" ''
         installed="$(appmanager_installed_path Snipaste.desktop)"
     fi
     if [[ -d "$installed" ]]; then
@@ -144,8 +133,8 @@ main() {
         printf '未找到 AppManager 登记的 Snipaste 启动程序。\n' >&2
         return 1
     fi
-    appmanager_set_update_link Snipaste.desktop 'https://dl.snipaste.com/linux'
-    printf 'Snipaste 已就绪，AppManager 更新源：https://dl.snipaste.com/linux\n'
+    appmanager_set_update_link Snipaste.desktop "$SNIPASTE_URL"
+    printf 'Snipaste 已就绪，AppManager 更新源：%s\n' "$SNIPASTE_URL"
 
     # 4. 配置截图快捷键。
     shortcut_command="$(/usr/bin/python3 -I -c 'import shlex, sys; print(shlex.join([sys.argv[1], "snip"]))' "$installed")"
