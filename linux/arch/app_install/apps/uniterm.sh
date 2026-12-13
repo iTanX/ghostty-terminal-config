@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# 从 deb-transfer 仓库安装或更新 uniTerm。
+set -euo pipefail
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/deb-transfer.sh"
+
+install_deb_transfer_package deb-transfer-uniterm uniterm-bin
