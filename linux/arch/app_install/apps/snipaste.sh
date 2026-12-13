@@ -131,7 +131,7 @@ main() {
     # 2. 准备 AppManager 并应用通用便携设置。
     prepare_appmanager manager
 
-    # 3. 复用 AppManager 已登记的 Snipaste，或下载安装。
+    # 3. 复用 AppManager 已登记的 Snipaste，或下载安装，并写入官方最新版更新直链。
     installed="$(appmanager_installed_path Snipaste.desktop)"
     if [[ -z "$installed" ]]; then
         install_snipaste "$manager"
@@ -144,6 +144,8 @@ main() {
         printf '未找到 AppManager 登记的 Snipaste 启动程序。\n' >&2
         return 1
     fi
+    appmanager_set_update_link Snipaste.desktop 'https://dl.snipaste.com/linux'
+    printf 'Snipaste 已就绪，AppManager 更新源：https://dl.snipaste.com/linux\n'
 
     # 4. 配置截图快捷键。
     shortcut_command="$(/usr/bin/python3 -I -c 'import shlex, sys; print(shlex.join([sys.argv[1], "snip"]))' "$installed")"

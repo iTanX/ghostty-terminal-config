@@ -146,7 +146,7 @@ install_appmanager() (
     else
         arch="$(uname -m)"
         asset="$(github_appimage_asset kem-a/AppManager "AppManager-*-anylinux-${arch}.AppImage")"
-        IFS=$'\t' read -r url digest <<< "$asset"
+        IFS=$'\t' read -r url digest _ <<< "$asset"
         archive="$temp_dir/${url##*/}"
         download_verified_appimage "$url" "$archive" "$digest"
     fi
@@ -215,4 +215,104 @@ appmanager_install_image() {
         printf 'AppManager 安装后的 %s 验证失败。\n' "$desktop_id" >&2
         return 1
     fi
+}
+
+# 将应用的更新链接写入 AppManager 的 custom.json，并按需补齐版本标签避免误报更新。
+appmanager_set_update_link() {
+    local desktop_id="$1" update_url="$2" release_tag="${3:-}"
+
+    /usr/bin/python3 -I - "${XDG_DATA_HOME:-${HOME}/.local/share}" "$desktop_id" "$update_url" "$release_tag" <<'PY'
+from pathlib import Path
+from stat import S_IMODE
+from tempfile import NamedTemporaryFile
+import json
+import os
+import sys
+
+data_dir, desktop_id, update_url, release_tag = sys.argv[1:]
+store_dir = Path(data_dir) / "app-manager"
+registry_path = store_dir / "installations.json"
+custom_path = store_dir / "custom.json"
+
+def write_json_atomic(path, payload, default_mode=0o644):
+    target = path.resolve()
+    try:
+        mode = S_IMODE(target.stat().st_mode)
+    except FileNotFoundError:
+        mode = default_mode
+    target.parent.mkdir(parents=True, exist_ok=True)
+    rendered = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, delete=False) as handle:
+        temp_path = Path(handle.name)
+        try:
+            handle.write(rendered)
+            handle.flush()
+            os.fchmod(handle.fileno(), mode)
+            temp_path.replace(target)
+        finally:
+            temp_path.unlink(missing_ok=True)
+
+if not registry_path.exists():
+    sys.exit(f"未找到 AppManager 安装记录文件：{registry_path}")
+
+registry_data = json.loads(registry_path.read_text(encoding="utf-8"))
+records = registry_data.get("installations", [])
+matches = [record for record in records
+           if Path(record.get("desktop_file", "")).name == desktop_id]
+if len(matches) != 1:
+    sys.exit(f"无法唯一匹配 AppManager 安装记录：{desktop_id}")
+
+record = matches[0]
+app_name = record.get("name", "").strip()
+if not app_name:
+    sys.exit(f"AppManager 安装记录缺少应用名称：{desktop_id}")
+
+# 1. 更新 custom.json，保留同一应用的其他自定义字段以及其他应用条目。
+if custom_path.exists():
+    custom_data = json.loads(custom_path.read_text(encoding="utf-8"))
+else:
+    custom_data = {}
+entries = custom_data.get("entries")
+if not isinstance(entries, list):
+    entries = []
+    custom_data["entries"] = entries
+
+entry = next((item for item in entries
+              if isinstance(item, dict) and item.get("name", "").lower() == app_name.lower()), None)
+custom_changed = False
+if entry is None:
+    entry = {
+        "name": app_name,
+        "updates_enabled": True,
+        "prerelease_enabled": False,
+        "custom_update_link": update_url,
+    }
+    entries.append(entry)
+    custom_changed = True
+else:
+    desired = {
+        "updates_enabled": True,
+        "prerelease_enabled": False,
+        "custom_update_link": update_url,
+    }
+    for key, value in desired.items():
+        if entry.get(key) != value:
+            entry[key] = value
+            custom_changed = True
+
+if custom_changed:
+    write_json_atomic(custom_path, custom_data)
+
+# 2. 对从 GitHub Release 安装的应用补齐 last_release_tag 和缺失的 version。
+if release_tag:
+    registry_changed = False
+    if record.get("last_release_tag") != release_tag:
+        record["last_release_tag"] = release_tag
+        registry_changed = True
+    if not (record.get("version") or "").strip():
+        record["version"] = release_tag.lstrip("vV") or release_tag
+        registry_changed = True
+    if registry_changed:
+        write_json_atomic(registry_path, registry_data)
+PY
 }

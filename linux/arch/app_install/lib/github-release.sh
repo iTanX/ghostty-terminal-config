@@ -16,10 +16,12 @@ prefix = base + "/download/"
 def open_github(url):
     return urlopen(Request(url, headers={"User-Agent": "arch-app-install"}), timeout=30)
 
-# 公开 API 限流时，从官方发布页读取同一份下载地址和 SHA-256。
+# 公开 API 限流时，从官方发布页读取同一份下载地址、SHA-256 和版本标签。
 try:
     with open_github(f"https://api.github.com/repos/{repo}/releases/latest") as response:
-        assets = json.load(response)["assets"]
+        release = json.load(response)
+        assets = release["assets"]
+        tag_name = release.get("tag_name") or ""
 except HTTPError as error:
     if error.code not in (403, 429):
         raise
@@ -28,7 +30,8 @@ except HTTPError as error:
     tag_prefix = base + "/tag/"
     if not release_url.startswith(tag_prefix):
         sys.exit("无法从 GitHub 发布页确定最新稳定版。")
-    with open_github(base + "/expanded_assets/" + release_url[len(tag_prefix):]) as response:
+    tag_name = release_url[len(tag_prefix):].split("?", 1)[0].split("#", 1)[0]
+    with open_github(base + "/expanded_assets/" + tag_name) as response:
         rows = response.read().decode().split("</li>")
     assets = []
     for row in rows:
@@ -48,7 +51,7 @@ if not (re.fullmatch(r"[A-Za-z0-9._-]+\.AppImage", name)
         and url.startswith(prefix) and url.endswith("/" + name)
         and re.fullmatch(r"sha256:[0-9a-f]{64}", digest)):
     sys.exit(f"AppImage 缺少有效的 GitHub 下载地址或 SHA-256：{name}")
-print(url, digest.removeprefix("sha256:"), sep="\t")
+print(url, digest.removeprefix("sha256:"), tag_name, sep="\t")
 PY
 }
 
