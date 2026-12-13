@@ -100,7 +100,8 @@ install_wine_staging_runner() (
 )
 
 main() {
-    local installed
+    local installed pkg
+    local -a runtime_deps=()
 
     # 1. 检查上游 AppImage 支持的 CPU 架构。
     if [[ "$(uname -m)" != x86_64 ]]; then
@@ -118,6 +119,14 @@ main() {
         return 1
     fi
     install_wine_staging_runner "$installed"
+
+    # 4. 安装 Wine 常用运行依赖与组件，仅在缺少时调用 pacman。
+    for pkg in winetricks wine-mono wine-gecko gnutls; do
+        pacman -Q "$pkg" >/dev/null 2>&1 || runtime_deps+=("$pkg")
+    done
+    if (("${#runtime_deps[@]}")); then
+        sudo pacman -S --needed --noconfirm "${runtime_deps[@]}"
+    fi
 }
 
 main "$@"
