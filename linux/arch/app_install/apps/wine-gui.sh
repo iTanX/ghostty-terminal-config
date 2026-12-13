@@ -120,8 +120,8 @@ main() {
     fi
     install_wine_staging_runner "$installed"
 
-    # 4. 安装 Wine 常用运行依赖与组件，仅在缺少时调用 pacman。
-    for pkg in winetricks wine-mono wine-gecko gnutls; do
+    # 4. 安装 Wine 常用运行依赖与 WineGUI 内部调用的宿主工具（wget 用于下载 runner 与 winetricks）。
+    for pkg in wget winetricks wine-mono wine-gecko gnutls; do
         pacman -Q "$pkg" >/dev/null 2>&1 || runtime_deps+=("$pkg")
     done
     if (("${#runtime_deps[@]}")); then
