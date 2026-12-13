@@ -16,4 +16,4 @@ fi
 
 # 2. 安装或更新官方稳定版 AppImage，并确保系统 wine-staging 与 WineGUI 所需宿主依赖已就绪。
 install_github_appimage org.melroy.winegui.desktop winegui/WineGUI 'WineGUI-v*-x86_64.AppImage' \
-    wine-staging wine-mono wine-gecko winetricks wget zenity cabextract unzip gnutls
+    wine-staging wine-mono wine-gecko wget zenity cabextract unzip gnutls
