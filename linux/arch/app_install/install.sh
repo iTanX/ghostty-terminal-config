@@ -4,6 +4,15 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
+# 仅在扫描文件列表时固定字节排序，避免将 LC_ALL=C 透传给子脚本。
+# shellcheck disable=SC2034
+discover_scripts() {
+    local -n result="$1"
+    local LC_ALL=C
+    shopt -s nullglob
+    result=("${SCRIPT_DIR}"/apps/*.sh)
+}
+
 main() {
     # 1 检查运行身份，所有软件默认按当前普通用户安装。
     # 1.1 拒绝 root，避免将程序和桌面配置写入错误的用户目录。
@@ -14,11 +23,9 @@ main() {
 
     # 2 自动发现软件脚本，无需手动维护软件清单。
     # 2.1 只读取 apps 第一层的 .sh 文件，按文件名字节顺序排列。
-    local LC_ALL=C
     local script status
-    local -a scripts
-    shopt -s nullglob
-    scripts=("${SCRIPT_DIR}"/apps/*.sh)
+    local -a scripts=()
+    discover_scripts scripts
     # 2.2 没有安装脚本时给出提示，正常结束。
     if ((${#scripts[@]} == 0)); then
         printf '没有找到软件安装脚本，请添加 apps/*.sh。\n'

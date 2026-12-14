@@ -8,7 +8,9 @@ main() {
         printf '请在 Arch Linux 上以普通用户运行。\n' >&2
         return 1
     fi
-    if ! pacman-conf --repo-list | grep -Fxq archlinuxcn; then
+    local repos
+    repos="$(pacman-conf --repo-list)"
+    if ! grep -Fxq archlinuxcn <<< "$repos"; then
         printf '未配置 archlinuxcn 仓库，请先在 /etc/pacman.conf 中启用后重试。\n' >&2
         return 1
     fi

@@ -28,7 +28,9 @@ main() {
     esac
 
     # 2. 已配置官方仓库时直接通过 Pacman 安装或更新，否则运行官方安装脚本。
-    if pacman-conf --repo-list | grep -Fxq openai-chatgpt; then
+    local repos
+    repos="$(pacman-conf --repo-list)"
+    if grep -Fxq openai-chatgpt <<< "$repos"; then
         sudo pacman -Syu --needed --noconfirm openai-chatgpt/chatgpt-bin
         return 0
     fi
