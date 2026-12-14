@@ -264,7 +264,8 @@ if len(matches) != 1:
     sys.exit(f"无法唯一匹配 AppManager 安装记录：{desktop_id}")
 
 record = matches[0]
-app_name = record.get("name", "").strip()
+# 与 AppManager 的 CustomValuesStore.key_for() 保持一致，优先使用原始名称作为 custom.json 索引键。
+app_name = (record.get("original_name") or record.get("name") or "").strip()
 if not app_name:
     sys.exit(f"AppManager 安装记录缺少应用名称：{desktop_id}")
 
