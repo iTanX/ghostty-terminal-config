@@ -63,11 +63,13 @@ overrides = {
     "custom_name": "Notepad--",
     "custom_icon_name": "notepad--",
     "custom_categories": "Utility;TextEditor;",
+    "custom_startup_wm_class": "Ndd",
 }
 desktop_updates = {
     "Name": "Notepad--",
     "Icon": "notepad--",
     "Categories": "Utility;TextEditor;",
+    "StartupWMClass": "Ndd",
 }
 
 def write_text_atomic(path: Path, content: str, default_mode: int = 0o644) -> None:
