@@ -318,3 +318,56 @@ if release_tag:
         write_json_atomic(registry_path, registry_data)
 PY
 }
+
+# 从已安装的 AppImage 提取指定图标到用户 hicolor 主题目录，
+# 优先覆盖 AppManager 从 .DirIcon 提取的低分辨率图标，且在 AppManager 升级应用后仍保持生效。
+appmanager_install_hicolor_icon() (
+    local desktop_id="$1" source_relpath="$2" size_dir="$3" icon_filename="$4"
+    local installed hicolor_dir target_dir target_icon offset temp_dir extracted staged
+
+    # 1. 定位 AppManager 登记的已安装 AppImage，并提取包内指定图标。
+    installed="$(appmanager_installed_path "$desktop_id")"
+    if [[ -z "$installed" ]]; then
+        printf '未找到 AppManager 登记的 %s 安装路径。\n' "$desktop_id" >&2
+        return 1
+    fi
+    mkdir -p -- "$APPMANAGER_CACHE_DIR"
+    temp_dir="$(mktemp -d -- "$APPMANAGER_CACHE_DIR/icon.XXXXXXXX")"
+    trap 'rm -rf -- "$temp_dir"' EXIT
+    if [[ -d "$installed" && -s "$installed/$source_relpath" ]]; then
+        extracted="$installed/$source_relpath"
+    elif [[ -f "$installed" ]]; then
+        offset="$("$installed" --appimage-offset)"
+        unsquashfs -no-xattrs -o "$offset" -d "$temp_dir/extract" "$installed" "$source_relpath" >/dev/null
+        extracted="$temp_dir/extract/$source_relpath"
+    else
+        printf '未找到有效的 %s 安装文件：%s\n' "$desktop_id" "$installed" >&2
+        return 1
+    fi
+    if [[ ! -s "$extracted" ]]; then
+        printf '未能从 %s 提取有效图标：%s\n' "$desktop_id" "$source_relpath" >&2
+        return 1
+    fi
+
+    # 2. 仅在图标不存在或内容变化时原子写入 hicolor 主题目录，并刷新图标缓存。
+    hicolor_dir="${XDG_DATA_HOME:-${HOME}/.local/share}/icons/hicolor"
+    target_dir="${hicolor_dir}/${size_dir}/apps"
+    target_icon="${target_dir}/${icon_filename}"
+    if [[ -f "$target_icon" ]] && cmp -s -- "$extracted" "$target_icon"; then
+        return 0
+    fi
+    mkdir -p -- "$target_dir"
+    staged="$(mktemp -- "${target_dir}/.${icon_filename}.XXXXXXXX")"
+    trap 'rm -rf -- "$temp_dir" "$staged"' EXIT
+    cp -- "$extracted" "$staged"
+    chmod 0644 -- "$staged"
+    mv -f -- "$staged" "$target_icon"
+
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -t "$hicolor_dir" >/dev/null 2>&1 || true
+    elif command -v gtk4-update-icon-cache >/dev/null 2>&1; then
+        gtk4-update-icon-cache -f -t "$hicolor_dir" >/dev/null 2>&1 || true
+    else
+        rm -f -- "${hicolor_dir}/icon-theme.cache"
+    fi
+)
