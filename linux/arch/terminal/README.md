@@ -83,10 +83,12 @@ Zsh 补全使用官方包安装的 `/usr/share/zsh/site-functions/`，两个插�
 | Node.js | `24`，跟进 `24.x` |
 | Java | `temurin-25`，跟进 Temurin JDK 25 更新 |
 | Maven | `3.9`，跟进 `3.9.x` |
+| Claude Code | `latest`，跟进最新稳定版 |
+| Codex | `latest`，跟进最新稳定版 |
 
 Python 的 `python` 和 `python3` 命令均由 mise 管理的 Python 3.14 提供。无需安装 `python-is-python3`，也不需要额外安装系统 Python、nvm 或 SDKMAN。
 
-Maven 的 `settings.xml` 仍部署到 `~/.m2/settings.xml`，替换前备份原文件。Claude Code 和 Codex 由开发环境脚本分别通过 npm 全局安装，独立管理安装与更新。
+Maven 的 `settings.xml` 仍部署到 `~/.m2/settings.xml`，替换前备份原文件。npm 通过 `npm config set` 将缓存路径设为 `~/.npm/cache`、全局安装前缀设为 `~/.npm`（可执行文件位于 `~/.npm/bin`），并将 `~/.npm/bin` 追加到 `~/.zshrc` 的 `PATH`。Claude Code 和 Codex 均由 mise 独立管理安装与更新，不随 Node.js 版本升级丢失。
 
 `../one_click_setup/assets/mise.toml` 部署到 `${XDG_CONFIG_HOME:-~/.config}/mise/config.toml`，已有不同配置会先备份到 `~/.config-backup/<时间戳>/mise-config.toml`。这是本套脚本管理的全局配置，额外的全局工具需要自行合并。工具版本使用浮动范围，更新时不会跨越上述版本线。
 

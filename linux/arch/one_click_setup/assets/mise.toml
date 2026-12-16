@@ -5,6 +5,8 @@ uv = { version = "latest", auto_update = "24h" }
 node = { version = "24", auto_update = "24h" }
 java = { version = "temurin-25", auto_update = "24h" }
 "aqua:apache/maven" = { version = "3.9", auto_update = "24h" }
+claude = { version = "latest", auto_update = "24h" }
+codex = { version = "latest", auto_update = "24h" }
 
 # 定期检查开发工具更新
 [bootstrap.services.mise-tool-update]

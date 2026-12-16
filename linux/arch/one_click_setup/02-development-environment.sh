@@ -9,6 +9,24 @@ progress() {
     printf '\n==> %s\n' "$1"
 }
 
+append_zshrc_block() {
+    local check_line="$1"
+    local comment="$2"
+    local line="$3"
+
+    if grep -Fxq "$check_line" "$HOME/.zshrc" 2>/dev/null; then
+        return 0
+    fi
+
+    if [ -s "$HOME/.zshrc" ]; then
+        if [ -n "$(tail -c 1 "$HOME/.zshrc")" ]; then
+            printf '\n' >> "$HOME/.zshrc"
+        fi
+        printf '\n' >> "$HOME/.zshrc"
+    fi
+    printf '%s\n%s\n' "$comment" "$line" >> "$HOME/.zshrc"
+}
+
 if [ "$(id -u)" -eq 0 ]; then
     echo "错误：请使用普通用户运行本脚本，不要使用 sudo。" >&2
     exit 1
@@ -72,14 +90,15 @@ else
 fi
 
 # 3. 安装开发工具
-progress "开发环境 / Python 3.14、uv、Node.js 24、Temurin JDK 25、Maven 3.9"
+progress "开发环境 / Python 3.14、uv、Node.js 24、Temurin JDK 25、Maven 3.9、Claude Code、Codex"
 mise --cd "$HOME" --yes install
 
 # 4. 初始化 Shell 环境
 progress "开发环境 / mise ZSH"
-if ! grep -Fxq 'eval "$(mise activate zsh)"' "$HOME/.zshrc" 2>/dev/null; then
-    printf '\n# 初始化 mise 开发工具环境\neval "$(mise activate zsh)"\n' >> "$HOME/.zshrc"
-fi
+append_zshrc_block \
+    'eval "$(mise activate zsh)"' \
+    '# 初始化 mise 开发工具环境' \
+    'eval "$(mise activate zsh)"'
 
 # 5. 启用工具自动更新
 progress "开发环境 / 每 24 小时检查工具更新"
@@ -107,18 +126,22 @@ if [ -e "$SETTINGS_TARGET" ] || [ -L "$SETTINGS_TARGET" ]; then
 fi
 cp "$SETTINGS_SOURCE" "$SETTINGS_TARGET"
 
+# 7. 配置 npm 缓存与全局包路径
+progress "Node.js 开发环境 / npm 全局路径与缓存"
+mkdir -p "$HOME/.npm/bin" "$HOME/.npm/cache"
+mise --cd "$HOME" exec -- npm --cache "$HOME/.npm/cache" config set cache "$HOME/.npm/cache"
+mise --cd "$HOME" exec -- npm config set prefix "$HOME/.npm"
+append_zshrc_block \
+    'export PATH="$HOME/.npm/bin:$PATH"' \
+    '# node 全局软件' \
+    'export PATH="$HOME/.npm/bin:$PATH"'
+
 # ==============================================================================
 # 配置 AI 工具
 # ==============================================================================
-# 1. 安装 Claude
-progress "AI 工具 / Claude"
-mise --cd "$HOME" exec -- npm install -g @anthropic-ai/claude-code@latest
+# Claude Code 与 Codex 已由 mise（assets/mise.toml）安装并自动更新
 
-# 2. 安装 Codex
-progress "AI 工具 / Codex"
-mise --cd "$HOME" exec -- npm install -g @openai/codex
-
-# 3. 建立配置链接
+# 1. 建立配置链接
 progress "AI 配置 / 建立 AGENTS.md 链接"
 
 mkdir -p "$HOME/.claude" "$HOME/.codex"
@@ -135,7 +158,7 @@ link() {
 link "$HOME/.agents/AGENTS.md" "$HOME/.claude/CLAUDE.md"
 link "$HOME/.agents/AGENTS.md" "$HOME/.codex/AGENTS.md"
 
-# 3.1 验证配置链接
+# 1.1 验证配置链接
 for p in "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md"; do
     [ -L "$p" ] && echo "OK   $p -> $(readlink "$p")" || { echo "失败 $p" >&2; exit 1; }
 done
