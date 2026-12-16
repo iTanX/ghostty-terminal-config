@@ -1,4 +1,4 @@
-# 供 AppImage 安装脚本复用：准备 AppManager 并设置便携安装默认项。
+# 供 AppImage 安装脚本复用：准备 AppManager 并设置默认安装目录。
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/github-release.sh"
 
@@ -53,8 +53,6 @@ else:
     dir_value = f"'{apps_dir}'"
 updates = {
     "applications-dir": dir_value,
-    "portable-home-default": "true",
-    "portable-config-default": "true",
 }
 
 try:

@@ -117,7 +117,7 @@ main() {
         return 1
     fi
 
-    # 2. 准备 AppManager 并应用通用便携设置。
+    # 2. 准备 AppManager 并应用默认安装目录设置。
     prepare_appmanager manager
 
     # 3. 复用 AppManager 已登记的 Snipaste，或从官方最新版直链下载安装。
