@@ -13,7 +13,9 @@ write_config() (
     temporary="$(mktemp "${target}.tmp.XXXXXXXX")"
     trap 'rm -f -- "$temporary"' EXIT
     cat > "$temporary"
+    chmod 644 -- "$temporary"
     if cmp -s -- "$target" "$temporary"; then
+        chmod 644 -- "$target"
         return
     fi
     if [[ -e "$target" || -L "$target" ]]; then
@@ -42,6 +44,9 @@ main() {
     mkdir -p -- "$fontconfig_dir"
 
     # 2. 配置宿主机的字体优先级和渲染参数。
+    # 使用 mode="prepend" + binding="strong"：
+    # - 仅插在通用字体族（sans-serif / serif / monospace / system-ui）位置之前，不影响应用显式指定的已安装字体；
+    # - 强绑定可避免在 LANG=zh_CN.UTF-8 下被 genericfamily 和 65-nonlatin.conf 拉回韩文字形（CJK KR）。
     write_config "$host_config" <<'XML'
 <?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
@@ -55,32 +60,69 @@ main() {
         <edit name="lcdfilter" mode="assign"><const>lcddefault</const></edit>
     </match>
 
-    <alias>
-        <family>sans-serif</family>
-        <prefer>
-            <family>Noto Sans</family>
-            <family>Noto Sans CJK SC</family>
-            <family>Adwaita Sans</family>
-        </prefer>
-    </alias>
+    <match target="pattern">
+        <test qual="any" name="family"><string>sans-serif</string></test>
+        <edit name="family" mode="prepend" binding="strong">
+            <string>Noto Sans</string>
+            <string>Noto Sans CJK SC</string>
+            <string>Adwaita Sans</string>
+            <string>Noto Color Emoji</string>
+        </edit>
+    </match>
 
-    <alias>
-        <family>serif</family>
-        <prefer>
-            <family>Noto Sans</family>
-            <family>Noto Sans CJK SC</family>
-            <family>Adwaita Sans</family>
-        </prefer>
-    </alias>
+    <match target="pattern">
+        <test qual="any" name="family"><string>system-ui</string></test>
+        <edit name="family" mode="prepend" binding="strong">
+            <string>Noto Sans</string>
+            <string>Noto Sans CJK SC</string>
+            <string>Adwaita Sans</string>
+            <string>Noto Color Emoji</string>
+        </edit>
+    </match>
 
-    <alias>
-        <family>monospace</family>
-        <prefer>
-            <family>JetBrains Mono</family>
-            <family>JetBrains Maple Mono</family>
-            <family>Adwaita Mono</family>
-        </prefer>
-    </alias>
+    <match target="pattern">
+        <test qual="any" name="family"><string>ui-sans-serif</string></test>
+        <edit name="family" mode="prepend" binding="strong">
+            <string>Noto Sans</string>
+            <string>Noto Sans CJK SC</string>
+            <string>Adwaita Sans</string>
+            <string>Noto Color Emoji</string>
+        </edit>
+    </match>
+
+    <match target="pattern">
+        <test qual="any" name="family"><string>serif</string></test>
+        <edit name="family" mode="prepend" binding="strong">
+            <string>Noto Sans</string>
+            <string>Noto Sans CJK SC</string>
+            <string>Adwaita Sans</string>
+            <string>Noto Color Emoji</string>
+        </edit>
+    </match>
+
+    <match target="pattern">
+        <test qual="any" name="family"><string>monospace</string></test>
+        <edit name="family" mode="prepend" binding="strong">
+            <string>JetBrainsMono Nerd Font Mono</string>
+            <string>JetBrains Mono</string>
+            <string>Maple Mono NF CN</string>
+            <string>Adwaita Mono</string>
+            <string>Noto Sans Mono CJK SC</string>
+            <string>Noto Color Emoji</string>
+        </edit>
+    </match>
+
+    <match target="pattern">
+        <test qual="any" name="family"><string>ui-monospace</string></test>
+        <edit name="family" mode="prepend" binding="strong">
+            <string>JetBrainsMono Nerd Font Mono</string>
+            <string>JetBrains Mono</string>
+            <string>Maple Mono NF CN</string>
+            <string>Adwaita Mono</string>
+            <string>Noto Sans Mono CJK SC</string>
+            <string>Noto Color Emoji</string>
+        </edit>
+    </match>
 
 </fontconfig>
 XML
