@@ -46,20 +46,42 @@ if [[ ! -d "$ext_dir" ]]; then
     exit 1
 fi
 
-# 2. 写入补丁文件：在 SNI Id / Flatpak IconThemePath / ToolTip 均不可用时，按 PID 兜底。
+# 若扩展目录当前打的是旧版补丁（仅有 readProcessFallbackAppId 而无 isUsableSniId），先用旧补丁干净还原以便升级。
+revert_legacy_patch_if_needed() {
+    local dir="$1"
+    [[ -d "$dir" && -f "$patch_file" ]] || return 0
+    if grep -Fq 'isUsableSniId' "$dir/iconLookup.js" 2>/dev/null; then
+        return 0
+    fi
+    if ! grep -Fq 'readProcessFallbackAppId' "$dir/iconLookup.js" 2>/dev/null; then
+        return 0
+    fi
+    if patch -d "$dir" -p1 -R --batch --dry-run < "$patch_file" >/dev/null 2>&1; then
+        patch -d "$dir" -p1 -R --batch -r - < "$patch_file"
+        printf '已还原旧版补丁以便升级：%s\n' "$dir"
+    fi
+}
+
+revert_legacy_patch_if_needed "$ext_dir"
+revert_legacy_patch_if_needed "$updates_root/$EXT_UUID"
+
+# 2. 写入补丁文件：在 SNI Id / Flatpak IconThemePath / ToolTip 缺失或包含动态多行文本时，按 PID 兜底（优先识别 Flatpak / AppImage）。
 write_file_atomic "$patch_file" 644 <<'PATCH'
 diff -ruN orig/extension.js patched/extension.js
---- orig/extension.js	2026-12-05 22:24:34
-+++ patched/extension.js	2026-12-05 22:25:21
-@@ -35,6 +35,7 @@
+--- orig/extension.js	2026-12-17 21:12:43.334739659 +0800
++++ patched/extension.js	2026-12-17 21:12:43.344294770 +0800
+@@ -34,8 +34,10 @@
+     findIconInTheme,
+     isSandboxAppPath,
      isSymbolicIconFileName,
++    isUsableSniId,
      precomputeThemeChain,
      readFlatpakAppPath,
 +    readProcessFallbackAppId,
      resetThemeChain,
      resolveIconFile,
  } from './iconLookup.js';
-@@ -531,6 +532,28 @@
+@@ -553,6 +555,28 @@
          }
      }
  
@@ -72,7 +94,7 @@ diff -ruN orig/extension.js patched/extension.js
 +            const fallbackId = await readProcessFallbackAppId(this._busName, this._cancellable);
 +            if (!fallbackId || !this._cancellable || this._cancellable.is_cancelled())
 +                return;
-+            if (!this._appId.startsWith(':'))
++            if (isUsableSniId(this._appId))
 +                return;
 +
 +            const oldAppId = this._appId;
@@ -88,18 +110,67 @@ diff -ruN orig/extension.js patched/extension.js
      _fetchPropertiesFromProxy() {
          const iconThemePath = this._proxy.get_cached_property('IconThemePath');
          if (iconThemePath) {
-@@ -659,6 +682,10 @@
+@@ -611,11 +635,14 @@
+             id = this._proxy.get_cached_property('Id')?.deep_unpack() ?? null;
+         } catch (_e) { /* ignore */ }
+ 
+-        if (title && title.length > 0)
++        if (title && title.length > 0 && !/[\r\n]/.test(title))
+             return cleanAppName(title);
+-        if (toolTipTitle && toolTipTitle.length > 0)
+-            return cleanAppName(normalizeToolTipId(toolTipTitle));
+-        if (id && id.length > 0 && !id.startsWith('chrome_status_icon_'))
++        if (toolTipTitle && toolTipTitle.length > 0) {
++            const normalizedToolTip = normalizeToolTipId(toolTipTitle);
++            if (isUsableSniId(normalizedToolTip))
++                return cleanAppName(normalizedToolTip);
++        }
++        if (isUsableSniId(id))
+             return cleanAppName(id);
+         return null;
+     }
+@@ -628,7 +655,7 @@
+         const idVariant = this._proxy.get_cached_property('Id');
+         if (idVariant) {
+             const sniId = idVariant.deep_unpack();
+-            if (sniId && sniId.length > 0 && !sniId.startsWith(':') && !sniId.startsWith('chrome_status_icon_')) {
++            if (isUsableSniId(sniId)) {
+                 newAppId = sniId;
+                 debug(`Got app ID from SNI Id: ${newAppId}`);
+             }
+@@ -651,8 +678,11 @@
+                     const toolTip = toolTipVariant.deep_unpack();
+                     // ToolTip is (sa(iiay)ss): icon_name, icon_pixmap, title, description
+                     if (toolTip && toolTip.length >= 3 && toolTip[2] && toolTip[2].length > 0) {
+-                        newAppId = normalizeToolTipId(toolTip[2]);
+-                        debug(`Got app ID from ToolTip title: ${newAppId}`);
++                        const normalizedToolTip = normalizeToolTipId(toolTip[2]);
++                        if (isUsableSniId(normalizedToolTip)) {
++                            newAppId = normalizedToolTip;
++                            debug(`Got app ID from ToolTip title: ${newAppId}`);
++                        }
+                     }
+                 } catch (e) {
+                     debug(`Failed to parse ToolTip: ${e.message}`);
+@@ -681,6 +711,10 @@
              debug(`Updated appId from ${oldAppId} to ${this._appId}`);
              this.emit('appid-resolved', this._appId);
          }
 +
 +        // 所有 SNI 属性都未解析出稳定 ID 时，尝试按连接进程可执行文件兜底。
-+        if (this._appId.startsWith(':'))
++        if (!isUsableSniId(this._appId))
 +            this._resolveProcessFallbackAppId();
      }
  
      // Re-read the user's icon override for the current appId. Returns the
-@@ -1150,11 +1177,15 @@
+@@ -1166,17 +1200,21 @@
+                     const reply = conn.call_finish(result);
+                     const [variant] = reply.deep_unpack();
+                     const sniId = variant.deep_unpack();
+-                    if (sniId && sniId.length > 0 && !sniId.startsWith(':') && !sniId.startsWith('chrome_status_icon_')) {
++                    if (isUsableSniId(sniId)) {
+                         const oldAppId = this._appId;
+                         this._appId = sniId;
                          debug(`Updated appId from ${oldAppId} to ${this._appId} (from SNI Id, fallback)`);
                          this.emit('appid-resolved', this._appId);
                          this._applyOverrideForResolvedAppId();
@@ -112,20 +183,30 @@ diff -ruN orig/extension.js patched/extension.js
 +                        return;
 +                    debug(`Failed to get SNI Id: ${e.message}`);
                  }
-+                if (this._appId.startsWith(':'))
++                if (!isUsableSniId(this._appId))
 +                    this._resolveProcessFallbackAppId();
              }
          );
      }
 diff -ruN orig/iconLookup.js patched/iconLookup.js
---- orig/iconLookup.js	2026-12-05 22:24:34
-+++ patched/iconLookup.js	2026-12-05 22:25:20
-@@ -258,6 +258,55 @@
+--- orig/iconLookup.js	2026-12-17 21:12:43.336411295 +0800
++++ patched/iconLookup.js	2026-12-17 21:12:43.340738815 +0800
+@@ -258,6 +258,81 @@
      }
  }
  
++// 判断 SNI 提供的 Id/Title 等文本是否适合作为稳定标识：
++// 排除空值、临时 D-Bus 唯一名、通用 chrome_status_icon_* 以及包含换行的动态状态文本（如 SyncClipboard）。
++export function isUsableSniId(value) {
++    return typeof value === 'string' &&
++        value.length > 0 &&
++        !value.startsWith(':') &&
++        !value.startsWith('chrome_status_icon_') &&
++        !/[\r\n]/.test(value);
++}
++
 +// 当 SNI 自身未提供稳定的 Id、Flatpak IconThemePath 或 ToolTip 时，
-+// 通过 D-Bus 连接所属进程 PID 回退到 Flatpak 应用 ID 或可执行文件路径。
++// 通过 D-Bus 连接所属进程 PID 回退到 Flatpak 应用 ID、AppImage 路径或可执行文件路径。
 +export async function readProcessFallbackAppId(busName, cancellable = null) {
 +    try {
 +        const [pid] = await new Promise((resolve, reject) => {
@@ -158,7 +239,23 @@ diff -ruN orig/iconLookup.js patched/iconLookup.js
 +            if (flatpakId)
 +                return flatpakId;
 +        } catch {
-+            // 非 Flatpak 进程，继续读取宿主可执行文件路径。
++            // 非 Flatpak 进程，继续尝试读取 AppImage 与宿主可执行文件路径。
++        }
++
++        // 优先识别 AppImage，避免 /proc/<pid>/exe 指向每次启动都会变化的 /tmp/.mount_* 临时路径。
++        try {
++            const environFile = Gio.File.new_for_path(`/proc/${pid}/environ`);
++            const [, contents] = await _loadContentsAsync(environFile, cancellable);
++            const envText = new TextDecoder('utf-8').decode(contents);
++            for (const entry of envText.split('\0')) {
++                if (entry.startsWith('APPIMAGE=')) {
++                    const appImagePath = entry.slice('APPIMAGE='.length);
++                    if (appImagePath.startsWith('/'))
++                        return `executable:${appImagePath}`;
++                }
++            }
++        } catch {
++            // 读取环境变量失败时回退到 /proc/<pid>/exe。
 +        }
 +
 +        const exePath = GLib.file_read_link(`/proc/${pid}/exe`);
@@ -177,42 +274,83 @@ diff -ruN orig/iconLookup.js patched/iconLookup.js
  // has: the name itself when it's an absolute path to a file that exists;
  // then, if the app supplies an IconThemePath, that directory followed by the
 diff -ruN orig/prefs.js patched/prefs.js
---- orig/prefs.js	2026-12-05 22:24:35
-+++ patched/prefs.js	2026-12-05 22:25:34
-@@ -14,6 +14,7 @@
+--- orig/prefs.js	2026-12-17 21:12:43.336881702 +0800
++++ patched/prefs.js	2026-12-17 21:12:43.345936115 +0800
+@@ -12,8 +12,10 @@
+     extractFlatpakAppId,
+     findIconInTheme,
      isSymbolicIconFileName,
++    isUsableSniId,
      precomputeThemeChain,
      readFlatpakAppPath,
 +    readProcessFallbackAppId,
      resetThemeChain,
      resolveIconFile,
  } from './iconLookup.js';
-@@ -362,6 +363,15 @@
-                 debug(`Got app ID from ToolTip title: ${newAppId}`);
+@@ -346,7 +348,7 @@
+             const oldAppId = this._appId;
+             let newAppId = null;
+ 
+-            if (id && id.length > 0 && !id.startsWith(':') && !id.startsWith('chrome_status_icon_')) {
++            if (isUsableSniId(id)) {
+                 newAppId = id;
+                 debug(`Got app ID from SNI Id: ${newAppId}`);
+             } else if (this._iconThemePath) {
+@@ -358,18 +360,32 @@
              }
  
+             if (!newAppId && toolTipTitle && toolTipTitle.length > 0) {
+-                newAppId = normalizeToolTipId(toolTipTitle);
+-                debug(`Got app ID from ToolTip title: ${newAppId}`);
++                const normalizedToolTip = normalizeToolTipId(toolTipTitle);
++                if (isUsableSniId(normalizedToolTip)) {
++                    newAppId = normalizedToolTip;
++                    debug(`Got app ID from ToolTip title: ${newAppId}`);
++                }
++            }
++
 +            // 当所有 SNI 属性都无法提供稳定 ID 时，按进程可执行文件兜底。
-+            if (!newAppId && oldAppId.startsWith(':')) {
++            if (!newAppId && !isUsableSniId(oldAppId)) {
 +                const fallbackId = await readProcessFallbackAppId(this._busName);
 +                if (fallbackId) {
 +                    newAppId = fallbackId;
 +                    debug(`Got app ID from process fallback: ${newAppId}`);
 +                }
-+            }
-+
+             }
+ 
              // Determine the tentative display name early so we can consult
              // the title-aliases map; an alias hit supersedes the SNI-derived ID.
              let tentativeDisplayName = null;
-@@ -395,11 +405,14 @@
+-            if (title && title.length > 0)
++            if (title && title.length > 0 && !/[\r\n]/.test(title))
+                 tentativeDisplayName = cleanAppName(title);
+-            else if (toolTipTitle && toolTipTitle.length > 0)
+-                tentativeDisplayName = cleanAppName(normalizeToolTipId(toolTipTitle));
+-            else if (id && id.length > 0 && !id.startsWith('chrome_status_icon_'))
++            else if (toolTipTitle && toolTipTitle.length > 0) {
++                const normalizedToolTip = normalizeToolTipId(toolTipTitle);
++                if (isUsableSniId(normalizedToolTip))
++                    tentativeDisplayName = cleanAppName(normalizedToolTip);
++            } else if (isUsableSniId(id))
+                 tentativeDisplayName = cleanAppName(id);
+ 
+             if (tentativeDisplayName) {
+@@ -391,15 +407,18 @@
+             }
+ 
+             // Display name priority: Title > ToolTip title > Id
+-            if (title && title.length > 0) {
++            if (title && title.length > 0 && !/[\r\n]/.test(title)) {
                  this._displayName = cleanAppName(title) || this._appId;
-             } else if (toolTipTitle && toolTipTitle.length > 0) {
+-            } else if (toolTipTitle && toolTipTitle.length > 0) {
++            } else if (toolTipTitle && toolTipTitle.length > 0 && !/[\r\n]/.test(normalizeToolTipId(toolTipTitle))) {
                  this._displayName = cleanAppName(toolTipTitle) || this._appId;
 -            } else if (id && id.length > 0) {
 -                // Fall back to Id (but skip generic chrome_status_icon_N names)
 -                if (!id.startsWith('chrome_status_icon_')) {
 -                    this._displayName = cleanAppName(id) || this._appId;
 -                }
-+            } else if (id && id.length > 0 && !id.startsWith('chrome_status_icon_')) {
++            } else if (isUsableSniId(id)) {
 +                this._displayName = cleanAppName(id) || this._appId;
 +            } else if (this._appId.startsWith('executable:')) {
 +                // 仅通过进程可执行文件兜底识别时，使用可执行文件名作为更易读的标题。
@@ -233,7 +371,7 @@ write_file_atomic "$apply_script" 755 <<'BASH'
 set -euo pipefail
 
 readonly EXT_UUID='status-tray@keithvassallo.com'
-readonly MARKER='readProcessFallbackAppId'
+readonly MARKER='isUsableSniId'
 
 data_dir=${XDG_DATA_HOME:-$HOME/.local/share}
 [[ "$data_dir" == /* ]] || data_dir="$HOME/.local/share"
