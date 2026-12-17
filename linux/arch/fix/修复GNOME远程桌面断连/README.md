@@ -7,7 +7,7 @@
 在目标机器上，以需要修复的 GNOME 桌面用户登录后，从本目录运行：
 
 ```bash
-bash install.sh
+bash fix-gnome-rdp-disconnect.sh
 ```
 
 无需 `sudo`。脚本将 `MUTTER_DEBUG_USE_FBOS=0` 写入 `~/.config/systemd/user/org.gnome.Shell@user.service.d/90-rdp-fbo-workaround.conf`，让 Mutter 改用 GBM/EGL surface 路径，绕开崩溃位置。这不会关闭 GPU 硬件加速。

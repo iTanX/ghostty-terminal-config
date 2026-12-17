@@ -5,7 +5,7 @@
 本方案每次系统准备睡眠时执行一次检查，不使用 udev 规则、不使用 timer、不常驻轮询。
 
 ```text
-bluetooth-wakeup-systemd/
+修复蓝牙睡眠唤醒权限/
 ├── install.sh
 ├── fix-bluetooth-wakeup.py
 ├── fix-bluetooth-wakeup.service
