@@ -1,0 +1,5 @@
+b2ebf8164c5c59886d31141148eab193edf936ff227b5dab2442329964c4e1f4  install.sh
+63d0b3dfbe2f9cf6edac9d8fb0849e4617c47f2fb8a83abc0c2bc964fce8c984  README.md
+f700d4eace41ea1f3d47149550ba4b9d89e4bb33ef39111f23e0ef660975ce1f  packages/fcitx5-5.1.23-1.1-x86_64.pkg.tar.zst
+32afd87f84ea96de1552b0ab50ae1f0a64880e4442750f376ae0742e4f3f000b  source/PKGBUILD
+80704380a9fae3f1e8c0e54eadaf413ff9d3d323ce0d9269fc13b7b180dde1b1  source/fix-numlock.patch
