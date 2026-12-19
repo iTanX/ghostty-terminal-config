@@ -81,12 +81,11 @@ if [ "$(id -u)" -eq 0 ] || [ ! -x /opt/homebrew/bin/brew ]; then
 fi
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-MISE_SOURCE="$SCRIPT_DIR/assets/mise.toml"
-MISE_TARGET="${XDG_CONFIG_HOME:-$HOME/.config}/mise/config.toml"
-# 共用 Arch 的 Maven 配置，两个平台使用同一份镜像和 JDK 25 配置。
-MAVEN_SOURCE="$SCRIPT_DIR/../../linux/arch/one_click_setup/assets/settings.xml"
-MAVEN_TARGET="$HOME/.m2/settings.xml"
-for source in "$MISE_SOURCE" "$MAVEN_SOURCE"; do
+MISE_CONFIG_SOURCE="$SCRIPT_DIR/assets/mise.toml"
+MISE_CONFIG_TARGET="${XDG_CONFIG_HOME:-$HOME/.config}/mise/config.toml"
+MAVEN_SETTINGS_SOURCE="$SCRIPT_DIR/assets/settings.xml"
+MAVEN_SETTINGS_TARGET="$HOME/.m2/settings.xml"
+for source in "$MISE_CONFIG_SOURCE" "$MAVEN_SETTINGS_SOURCE"; do
     if [ ! -f "$source" ]; then
         echo "错误：未找到配置文件：$source" >&2
         exit 1
@@ -106,7 +105,7 @@ progress "3.1. 准备安装 mise 管理的工具"
 
 # 3.1.1. 部署 mise 工具清单
 progress "3.1.1. 部署 mise 工具清单"
-deploy_config "$MISE_SOURCE" "$MISE_TARGET" "$HOME/.config-backup"
+deploy_config "$MISE_CONFIG_SOURCE" "$MISE_CONFIG_TARGET" "$HOME/.config-backup"
 
 # 3.1.2. 安装 Python、uv、Node.js、Temurin 和 Maven
 progress "3.1.2. 安装 Python 3.14、uv、Node.js 24、Temurin JDK 25 和 Maven 3.9"
@@ -129,7 +128,7 @@ append_zshrc '# 加载 npm 全局命令' 'export PATH="$HOME/.npm/bin:$PATH"'
 
 # 3.3. 部署 Maven 配置
 progress "3.3. 部署 Maven settings.xml"
-deploy_config "$MAVEN_SOURCE" "$MAVEN_TARGET" "$HOME/.m2/settings-backup"
+deploy_config "$MAVEN_SETTINGS_SOURCE" "$MAVEN_SETTINGS_TARGET" "$HOME/.m2/settings-backup"
 
 # 3.4. 启用 mise 工具自动更新
 progress "3.4. 启用 mise 工具自动更新"
