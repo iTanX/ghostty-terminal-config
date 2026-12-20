@@ -4,9 +4,18 @@ python = { version = "3.14", auto_update = "24h" }
 uv = { version = "latest", auto_update = "24h" }
 node = { version = "24", auto_update = "24h" }
 java = { version = "temurin-25", auto_update = "24h" }
-"aqua:apache/maven" = { version = "3.9", auto_update = "24h" }
 claude = { version = "latest", auto_update = "24h" }
 codex = { version = "latest", auto_update = "24h" }
+
+# 从 Maven Central 跟踪 3.9 系列，解压时去掉归档顶层目录。
+[tools."http:maven"]
+version = "3.9"
+auto_update = "24h"
+url = "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/{{ version }}/apache-maven-{{ version }}-bin.tar.gz"
+version_list_url = "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/maven-metadata.xml"
+version_regex = '<version>(3\.9\.[0-9]+)</version>'
+strip_components = 1
+bin_path = "bin"
 
 # 定期检查开发工具更新
 [bootstrap.services.mise-tool-update]
