@@ -52,7 +52,6 @@ install_casks \
     jeric-x/tap/syncclipboard \
     "$thaw_cask" \
     monitorcontrol \
-    betterdisplay \
     motrix \
     stats \
     input-source-pro \
