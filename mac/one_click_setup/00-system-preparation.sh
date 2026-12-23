@@ -46,4 +46,26 @@ else
 fi
 /opt/homebrew/bin/brew --version
 
+# 5. 部署 Homebrew 镜像配置并更新 Git 远程
+progress "5. 配置 Homebrew 中科大镜像"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+BREW_ENV_SOURCE="$SCRIPT_DIR/assets/brew.env"
+BREW_ENV_TARGET="$HOME/.homebrew/brew.env"
+if [ -d "$BREW_ENV_TARGET" ]; then
+    echo "错误：$BREW_ENV_TARGET 是目录，无法部署配置。" >&2
+    exit 1
+fi
+if ! cmp -s "$BREW_ENV_SOURCE" "$BREW_ENV_TARGET"; then
+    mkdir -p "$HOME/.homebrew"
+    # 备份内容不同的旧配置，保留用户已有的设置以便恢复。
+    if [ -e "$BREW_ENV_TARGET" ] || [ -L "$BREW_ENV_TARGET" ]; then
+        backup_dir="$(mktemp -d "$HOME/.homebrew/backup.XXXXXX")"
+        cp -a "$BREW_ENV_TARGET" "$backup_dir/"
+        printf '已备份 Homebrew 配置到 %s\n' "$backup_dir/brew.env"
+    fi
+    install -m 0644 "$BREW_ENV_SOURCE" "$BREW_ENV_TARGET"
+fi
+# brew update 会读取新配置并把 brew 仓库的 origin 切到镜像。
+/opt/homebrew/bin/brew update
+
 printf '\n系统准备完成。可以继续运行 01-basic-config.sh。\n'
