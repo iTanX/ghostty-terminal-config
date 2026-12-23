@@ -13,10 +13,21 @@ if [ "$(uname -s)" != "Darwin" ] || [ "$(id -u)" -eq 0 ]; then
     exit 1
 fi
 
-# 2. 去除 Caps Lock 切换延迟
-progress "2. 去除 Caps Lock 切换延迟"
-# HID 覆盖值在重启后会重置。
-hidutil property --set '{"CapsLockDelayOverride":0}'
+# 2. 设置登录时去除 Caps Lock 切换延迟
+progress "2. 设置登录时去除 Caps Lock 切换延迟"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+CAPS_LOCK_AGENT_LABEL="local.capslock-no-delay"
+CAPS_LOCK_AGENT_PATH="$HOME/Library/LaunchAgents/$CAPS_LOCK_AGENT_LABEL.plist"
+LAUNCHD_DOMAIN="gui/$(id -u)"
+
+mkdir -p "$HOME/Library/LaunchAgents"
+install -m 0644 "$SCRIPT_DIR/assets/$CAPS_LOCK_AGENT_LABEL.plist" "$CAPS_LOCK_AGENT_PATH"
+
+# 重新加载已注册的任务，使当前会话也运行刚部署的配置。
+if launchctl print "$LAUNCHD_DOMAIN/$CAPS_LOCK_AGENT_LABEL" >/dev/null 2>&1; then
+    launchctl bootout "$LAUNCHD_DOMAIN/$CAPS_LOCK_AGENT_LABEL"
+fi
+launchctl bootstrap "$LAUNCHD_DOMAIN" "$CAPS_LOCK_AGENT_PATH"
 
 # 3. 设置 Finder 的 .DS_Store 偏好
 progress "3. 设置 Finder 的 .DS_Store 偏好"
@@ -31,4 +42,3 @@ progress "3.2. 设置 USB 存储的 .DS_Store 禁写偏好"
 defaults write com.apple.desktopservices DSDontWriteUSBStores -bool true
 
 printf '\n后置配置完成。Finder 偏好请注销后重新登录生效。\n'
-printf '重启后需要重新应用 Caps Lock 延迟设置。\n'
